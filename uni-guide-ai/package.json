@@ -12,7 +12,7 @@
     "types:gen": "node scripts/gen-api-types.mjs",
     "predev": "npm run types:gen || true",
     "prebuild": "npm run types:gen && npm run typecheck",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit -p tsconfig.app.json && tsc --noEmit -p tsconfig.node.json",
     "lighthouse": "lhci autorun --config=./.lighthouserc.json",
     "test": "vitest run",
     "test:smoke": "node scripts/admin-crud-smoke.mjs",

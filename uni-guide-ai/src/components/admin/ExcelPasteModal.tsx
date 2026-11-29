@@ -8,7 +8,7 @@
  * (\t columns, \n rows, strips trailing empty line), previews rows/columns,
  * and submits via ``PATCH /admin/source-documents/{id}/blocks/{block_id}``.
  */
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ClipboardEvent as ReactClipboardEvent } from "react";
 import { useToast } from "@/components/ui/use-toast";
 import {
   Dialog,
@@ -24,7 +24,6 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { patchBlock } from "@/lib/adminApi";
-import { useAdminSession } from "@/hooks/useAdminSession";
 import { getErrorMessage } from "@/lib/utils";
 import { DEFAULT_ERROR_MESSAGE } from "@/lib/copy";
 
@@ -41,7 +40,6 @@ export function ExcelPasteModal({
   currentTsv,
   onSuccess,
 }: ExcelPasteModalProps) {
-  const { token } = useAdminSession();
   const { toast } = useToast();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [rawTsv, setRawTsv] = useState(currentTsv ?? "");
@@ -84,7 +82,7 @@ export function ExcelPasteModal({
   }, []);
 
   const handlePaste = useCallback(
-    (event: ClipboardEvent<HTMLTextAreaElement>) => {
+    (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
       event.preventDefault();
       const text = event.clipboardData?.getData("text/plain");
       if (!text) return;
@@ -110,7 +108,7 @@ export function ExcelPasteModal({
     setSubmitting(true);
     try {
       const tsv = rows.map((r) => r.join("\t")).join("\n");
-      await patchBlock(token, documentId, blockId, {
+      await patchBlock(null, documentId, blockId, {
         table_tsv: tsv,
         content: tsv,
       });
@@ -189,7 +187,7 @@ export function ExcelPasteModal({
             >Hủy</Button>
           <Button
             type="submit"
-            disabled={submitting || parseError || rows.length === 0}
+            disabled={submitting || Boolean(parseError) || rows.length === 0}
           >
             {submitting ? "Đang lưu…" : "Lưu bảng"}
           </Button>

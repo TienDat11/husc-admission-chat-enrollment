@@ -241,8 +241,8 @@ export function MajorRecommender({ showWhatIf = true }: MajorRecommenderProps) {
               <Label htmlFor="mr-kv" className="font-semibold">
                 Khu vực ưu tiên (KV)
               </Label>
-              <Select value={kv} id="mr-kv" onValueChange={setKv}>
-                <SelectTrigger className="font-medium">
+              <Select value={kv} onValueChange={setKv}>
+                <SelectTrigger id="mr-kv" className="font-medium">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -260,8 +260,8 @@ export function MajorRecommender({ showWhatIf = true }: MajorRecommenderProps) {
               <Label htmlFor="mr-dt" className="font-semibold">
                 Đối tượng ưu tiên (ĐT)
               </Label>
-              <Select value={dt} id="mr-dt" onValueChange={setDt}>
-                <SelectTrigger className="font-medium">
+              <Select value={dt} onValueChange={setDt}>
+                <SelectTrigger id="mr-dt" className="font-medium">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -548,11 +548,11 @@ function WhatIfWidget({
         <div className="rounded-lg border border-[#EDF1F6] bg-white p-3 space-y-1">
           <p className="text-xs font-semibold">Xác suất trúng tuyển ước tính</p>
           <div className="text-xl font-mono font-bold">
-            {(result.probability ?? 0).toFixed(2)}%
+            {result.p_pass}
           </div>
           <p className="text-xs text-[#6B7686]">
             Cơ sở: {result.basis ?? '—'} &nbsp;|&nbsp; Mức rủi ro:{' '}
-            {result.risk_level ?? '—'}
+            {result.band}
           </p>
         </div>
       )}

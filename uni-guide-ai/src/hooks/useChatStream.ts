@@ -18,7 +18,7 @@ import { CHAT_HISTORY_WINDOW } from '@/lib/constants';
 
 export interface UseChatStreamResult {
   /** Append a user message and run the streaming + fallback pipeline. */
-  send: (content: string) => Promise<void>;
+  send: (content: string, history?: SessionHistoryEntry[]) => Promise<void>;
   /** True while an assistant response is in-flight. */
   isTyping: boolean;
   /** Last transport/API error message, or null. */

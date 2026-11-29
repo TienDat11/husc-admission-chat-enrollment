@@ -669,8 +669,6 @@ export async function patchIdentity(
 // Unit U7 — exceptions, block edit, chunk preview
 // ---------------------------------------------------------------------------
 
-type Schemas = components["schemas"];
-type Operations = components["operations"];
 
 export type BlockView = Schemas["BlockView"];
 export type ExceptionsListResponse = Schemas["ExceptionsListResponse"];
@@ -680,7 +678,7 @@ export type InsertMissingRowsRequest = Schemas["InsertMissingRowsRequest"];
 export type InsertMissingRowsResponse = Schemas["InsertMissingRowsResponse"];
 export type ReocrRequest = Schemas["ReocrRequest"];
 export type ReocrResponse = Schemas["ReocrResponse"];
-export type PreviewRequest = Schemas["ChunkPreviewRequest"];
+export type PreviewRequest = Schemas["src__routers__admin_previews__PreviewRequest"];
 export type PreviewResponse = Schemas["PreviewResponse"];
 export type PreviewItem = Schemas["PreviewItem"];
 export type ChunkPreview = Schemas["ChunkPreview"];
@@ -821,7 +819,7 @@ export interface ReleaseCreateRequest {
   corpus_stamp?: Record<string, unknown>[];
 }
 
-export interface ReleaseView {
+export interface ReleaseRecord {
   release_id: string;
   status: string;
   corpus_stamp?: Record<string, unknown>[];
@@ -830,7 +828,7 @@ export interface ReleaseView {
 }
 
 export interface ReleaseListResponse {
-  releases: ReleaseView[];
+  releases: ReleaseRecord[];
 }
 
 export async function fetchReleases(
@@ -842,15 +840,15 @@ export async function fetchReleases(
 export async function fetchReleaseById(
   token: string | null,
   releaseId: string,
-): Promise<ReleaseView> {
-  return adminRequest<ReleaseView>(token, `/admin/releases/${releaseId}`);
+): Promise<ReleaseRecord> {
+  return adminRequest<ReleaseRecord>(token, `/admin/releases/${releaseId}`);
 }
 
 export async function activateRelease(
   token: string | null,
   releaseId: string,
-): Promise<ReleaseView> {
-  return adminRequest<ReleaseView>(
+): Promise<ReleaseRecord> {
+  return adminRequest<ReleaseRecord>(
     token,
     `/admin/releases/${releaseId}/activate`,
     { method: "POST" },
@@ -865,8 +863,8 @@ export async function rollbackReleaseTo(
   token: string | null,
   releaseId: string,
   body: RollbackReleaseRequest,
-): Promise<ReleaseView> {
-  return adminRequest<ReleaseView>(
+): Promise<ReleaseRecord> {
+  return adminRequest<ReleaseRecord>(
     token,
     `/admin/releases/${releaseId}/rollback`,
     { method: "POST", body: JSON.stringify(body) },

@@ -69,7 +69,7 @@ const Overview = () => {
   const openQuestions = counts?.unanswered_open_count ?? 0;
   const needMe = blockers + overdue;
 
-  const actions: Action[] = [
+  const candidateActions: (Action | null)[] = [
     blockers > 0
       ? {
           key: "blocker",
@@ -88,7 +88,9 @@ const Overview = () => {
           cta: "Trả lời câu hỏi",
         }
       : null,
-  ].filter((action): action is Action => action !== null);
+  ];
+
+  const actions: Action[] = candidateActions.filter((action): action is Action => action !== null);
 
   const waitingItems = waiting.data?.records.slice(0, 3) ?? [];
   const waitingMore = (waiting.data?.total ?? 0) - waitingItems.length;

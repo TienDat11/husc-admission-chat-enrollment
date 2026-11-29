@@ -79,7 +79,7 @@ export function StudentProfileForm({ onSaved }: { onSaved?: () => void } = {}) {
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: {
-      raw_score: '',
+      raw_score: undefined,
       method: 'thi_thpt',
       to_hop: '',
       uu_tien_kv: 'none',
@@ -117,7 +117,7 @@ export function StudentProfileForm({ onSaved }: { onSaved?: () => void } = {}) {
           to_hop: values.to_hop,
           uu_tien_kv: values.uu_tien_kv === 'none' ? null : values.uu_tien_kv,
           uu_tien_dt: values.uu_tien_dt === 'none' ? null : values.uu_tien_dt,
-          target_majors,
+          target_majors: targetMajors,
           admission_year: values.admission_year,
         }),
       });
@@ -220,7 +220,7 @@ export function StudentProfileForm({ onSaved }: { onSaved?: () => void } = {}) {
               <Select
                 {...form.register('method')}
                 disabled={!canSave}
-                onValueChange={(v) => form.setValue('method', v)}
+                onValueChange={(v) => { const parsed = schema.shape.method.safeParse(v); if (parsed.success) form.setValue('method', parsed.data); }}
               >
                 <SelectTrigger className="h-7 text-[12px]">
                   <SelectValue />
@@ -262,7 +262,7 @@ export function StudentProfileForm({ onSaved }: { onSaved?: () => void } = {}) {
               <Select
                 {...form.register('uu_tien_kv')}
                 disabled={!canSave}
-                onValueChange={(v) => form.setValue('uu_tien_kv', v)}
+                onValueChange={(v) => { const parsed = schema.shape.uu_tien_kv.safeParse(v); if (parsed.success) form.setValue('uu_tien_kv', parsed.data); }}
               >
                 <SelectTrigger className="h-7 text-[12px]">
                   <SelectValue />
@@ -281,7 +281,7 @@ export function StudentProfileForm({ onSaved }: { onSaved?: () => void } = {}) {
               <Select
                 {...form.register('uu_tien_dt')}
                 disabled={!canSave}
-                onValueChange={(v) => form.setValue('uu_tien_dt', v)}
+                onValueChange={(v) => { const parsed = schema.shape.uu_tien_dt.safeParse(v); if (parsed.success) form.setValue('uu_tien_dt', parsed.data); }}
               >
                 <SelectTrigger className="h-7 text-[12px]">
                   <SelectValue />

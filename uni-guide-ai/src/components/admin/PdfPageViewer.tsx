@@ -18,7 +18,6 @@ import {
   reocr,
   type ReocrRequest,
 } from "@/lib/adminApi";
-import { useAdminSession } from "@/hooks/useAdminSession";
 import { getErrorMessage } from "@/lib/utils";
 import { DEFAULT_ERROR_MESSAGE } from "@/lib/copy";
 
@@ -39,7 +38,6 @@ export function PdfPageViewer({
   pdfUrl,
   onResolve,
 }: PdfPageViewerProps) {
-  const { token } = useAdminSession();
   const { toast } = useToast();
   const [ocrRunning, setOcrRunning] = useState(false);
   const [inserting, setInserting] = useState(false);
@@ -47,7 +45,7 @@ export function PdfPageViewer({
   const handleInsertMissing = useCallback(async () => {
     setInserting(true);
     try {
-      await insertMissingRows(token, documentId, blockId, {
+      await insertMissingRows(null, documentId, blockId, {
         expected_version: undefined,
       });
       toast({
@@ -64,13 +62,13 @@ export function PdfPageViewer({
     } finally {
       setInserting(false);
     }
-  }, [token, documentId, blockId, pageNumber, missingPypdfRows, onResolve]);
+  }, [documentId, blockId, pageNumber, missingPypdfRows, onResolve]);
 
   const handleReocr = useCallback(async () => {
     const body: ReocrRequest = { page_numbers: [pageNumber] };
     setOcrRunning(true);
     try {
-      await reocr(token, documentId, body);
+      await reocr(null, documentId, body);
       toast({
         title: "Đã đưa vào hàng chờ OCR",
         description: `Trang ${pageNumber} sẽ được OCR lại.`,
@@ -84,7 +82,7 @@ export function PdfPageViewer({
     } finally {
       setOcrRunning(false);
     }
-  }, [token, documentId, pageNumber]);
+  }, [documentId, pageNumber]);
 
   const hasMissing = missingPypdfRows && missingPypdfRows.length > 0;
 
@@ -97,12 +95,12 @@ export function PdfPageViewer({
             <Button
               size="sm"
               onClick={handleInsertMissing}
-              disabled={!token || inserting}
+              disabled={inserting}
             >
               {inserting ? "Đang…" : "Chèn dòng thiếu"}
             </Button>
           )}
-          <Button size="sm" onClick={handleReocr} disabled={ocrRunning || !token}>
+          <Button size="sm" onClick={handleReocr} disabled={ocrRunning}>
             {ocrRunning ? "Đang OCR…" : "OCR lại trang"}
           </Button>
           <ExcelPasteModal documentId={documentId} blockId={blockId} />

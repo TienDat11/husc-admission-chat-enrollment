@@ -14,7 +14,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useToast } from "@/components/ui/use-toast";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableRow, TableHeader } from "@/components/ui/table";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -220,7 +220,7 @@ export function TableFix() {
                       <TableCell className="text-sm">{b.page}</TableCell>
                       <TableCell className="text-sm capitalize">{b.block_type}</TableCell>
                       <TableCell className="text-sm">
-                        <Badge variant={b.state === "fixed" ? "success" : "default"}>
+                        <Badge variant={b.state === "fixed" ? "secondary" : "default"}>
                           {b.state ?? "open"}
                         </Badge>
                       </TableCell>
@@ -370,3 +370,5 @@ export function TableFix() {
     </section>
   );
 }
+
+export default TableFix;
