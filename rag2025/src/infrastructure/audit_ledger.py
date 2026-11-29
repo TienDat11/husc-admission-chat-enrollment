@@ -53,12 +53,14 @@ not an exception.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import json
 import os
 import threading
 import time
+from concurrent.futures import Executor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -90,9 +92,12 @@ LEDGER_FILENAME = "ledger.jsonl"
 # How long an append waits for another writer before giving up, and how often it
 # retries. The critical section is one tail read plus one line write, so the
 # realistic wait is microseconds; the timeout exists so a stuck holder surfaces
-# as an error rather than as a request that never returns.
+# as an error rather than as a request that never returns. Retries back off
+# from 1 ms, doubling, to a 50 ms cap: a free lock is taken almost at once, and a
+# held one is polled without a fixed 5 ms beat.
 _LOCK_TIMEOUT_SECONDS = 30.0
-_LOCK_RETRY_SECONDS = 0.005
+_LOCK_RETRY_FIRST_SECONDS = 0.001
+_LOCK_RETRY_MAX_SECONDS = 0.05
 
 # One process lock per ledger path, shared by every ``AuditLedger`` over it. A
 # lock owned by the instance would not serialize two instances over one file,
@@ -142,6 +147,7 @@ def _file_lock(path: Path) -> Iterator[None]:
 
 def _acquire(handle: int, lock_path: Path) -> None:
     deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+    delay = _LOCK_RETRY_FIRST_SECONDS
     while True:
         try:
             if os.name == "nt":
@@ -156,7 +162,8 @@ def _acquire(handle: int, lock_path: Path) -> None:
                     f"could not acquire the ledger lock {lock_path} within "
                     f"{_LOCK_TIMEOUT_SECONDS:g}s"
                 ) from None
-            time.sleep(_LOCK_RETRY_SECONDS)
+            time.sleep(delay)
+            delay = min(delay * 2, _LOCK_RETRY_MAX_SECONDS)
 
 def _release(handle: int) -> None:
     if os.name == "nt":
@@ -317,6 +324,16 @@ class AuditLedger:
                 handle.flush()
                 os.fsync(handle.fileno())
         return entry
+
+    async def aappend(self, event: AuditEvent, *, executor: Executor | None = None) -> AuditEntry:
+        """Async :meth:`append`: the blocking write runs in ``executor``.
+
+        The event loop never waits on the ledger lock. Pass the app's shared
+        IO executor; ``None`` uses the loop's default executor. The chain
+        semantics are exactly those of :meth:`append`.
+        """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(executor, self.append, event)
 
     def record_permission_change(
         self,

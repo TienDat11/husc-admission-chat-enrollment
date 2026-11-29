@@ -19,9 +19,11 @@ the ticket report), where it fails with duplicate sequence numbers.
 """
 from __future__ import annotations
 
+import asyncio
 import subprocess
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
@@ -33,7 +35,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.domain.audit import AuditAction, AuditEvent  # noqa: E402
-from src.infrastructure.audit_ledger import AuditLedger  # noqa: E402
+from src.infrastructure import audit_ledger as audit_ledger_module  # noqa: E402
+from src.infrastructure.audit_ledger import AuditLedger, _file_lock  # noqa: E402
 
 RECORD_ID = "DIEM_CHUAN:NGANH:cntt:2026"
 NOW = datetime(2026, 9, 13, 10, 0, tzinfo=timezone.utc)
@@ -188,3 +191,91 @@ def test_concurrent_appends_from_separate_processes_keep_one_chain(ledger_path):
         assert process.returncode == 0, stderr.decode("utf-8", "replace")
 
     _assert_intact_one_chain_of(ledger_path, total, event_ids=event_ids)
+
+
+# -- async append: the event loop must never wait on the ledger lock ----------
+
+def test_aappend_keeps_event_loop_responsive_while_lock_is_held(ledger_path):
+    """A held ledger lock must not stall other coroutines.
+
+    Another thread holds the file lock for one second. A 5 ms ticker running on
+    the same loop must keep ticking while `aappend` waits: the largest lag
+    between two ticks stays far below the hold time.
+    """
+    ledger = AuditLedger(ledger_path)
+    held = threading.Event()
+
+    def hold_lock() -> None:
+        with _file_lock(ledger_path):
+            held.set()
+            time.sleep(1.0)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    assert held.wait(timeout=5)
+
+    async def scenario() -> float:
+        max_lag = 0.0
+        append = asyncio.ensure_future(ledger.aappend(_event("async", 0)))
+        while not append.done():
+            started = time.monotonic()
+            await asyncio.sleep(0.005)
+            max_lag = max(max_lag, time.monotonic() - started - 0.005)
+        await append
+        return max_lag
+
+    max_lag = asyncio.run(scenario())
+    holder.join()
+    assert max_lag < 0.05, f"event loop stalled for {max_lag * 1000:.0f} ms"
+    _assert_intact_one_chain_of(ledger_path, 1, event_ids={"async-0"})
+
+
+def test_concurrent_aappends_keep_one_chain(ledger_path):
+    ledger = AuditLedger(ledger_path)
+    total = 20
+
+    async def run_all() -> list[int]:
+        entries = await asyncio.gather(
+            *(ledger.aappend(_event("aa", index)) for index in range(total))
+        )
+        return [entry.seq for entry in entries]
+
+    seqs = asyncio.run(run_all())
+    assert sorted(seqs) == list(range(1, total + 1))
+    _assert_intact_one_chain_of(
+        ledger_path, total, event_ids={f"aa-{index}" for index in range(total)}
+    )
+
+
+def test_lock_retry_backs_off_from_1ms_to_50ms(ledger_path, monkeypatch):
+    """Retries start at 1 ms and double, capped at 50 ms, instead of a fixed 5 ms."""
+    held = threading.Event()
+    release = threading.Event()
+
+    def hold_lock() -> None:
+        with _file_lock(ledger_path):
+            held.set()
+            release.wait(timeout=10)
+
+    holder = threading.Thread(target=hold_lock)
+    holder.start()
+    assert held.wait(timeout=5)
+
+    real_sleep = time.sleep
+    delays: list[float] = []
+
+    def recording_sleep(seconds: float) -> None:
+        delays.append(seconds)
+        if len(delays) == 8:
+            release.set()
+        real_sleep(seconds)
+
+    monkeypatch.setattr(audit_ledger_module.time, "sleep", recording_sleep)
+    try:
+        AuditLedger(ledger_path).append(_event("backoff", 0))
+    finally:
+        release.set()
+        holder.join()
+
+    assert delays[:4] == pytest.approx([0.001, 0.002, 0.004, 0.008])
+    assert max(delays) <= 0.05 + 1e-9

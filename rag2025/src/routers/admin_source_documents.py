@@ -22,6 +22,8 @@ reader sees a decision rather than an oversight.
 """
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from urllib.parse import quote_from_bytes
 from typing import Any, Literal
@@ -31,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from src.domain.admin_identity import AdminAction, Identity
 from src.domain.canonical.record import RecordStatus
+from src.app.executors import IO_EXECUTOR
 from src.domain.source_document import classify_document_id
 from src.infrastructure.source_document_registry import (
     RegistryPathError,
@@ -244,6 +247,15 @@ def _writable_service(request: Request) -> SourceDocumentService:
     return service
 
 
+async def _in_io(call: Callable[[], Any]) -> Any:
+    """Run a blocking service call on the IO executor, off the event loop.
+
+    The service writes the registry and appends to the audit ledger, whose lock
+    can wait; the loop must not.
+    """
+    return await asyncio.get_running_loop().run_in_executor(IO_EXECUTOR, call)
+
+
 def _view(entry: Any) -> SourceDocumentView:
     return SourceDocumentView(
         document_id=entry.document_id,
@@ -383,11 +395,13 @@ async def register_source_document(
     PDFs are gitignored).
     """
     try:
-        result = _writable_service(request).register(
-            payload.document_id,
-            actor_id=identity.actor_id,
-            role=identity.role.value,
-            notes=payload.notes,
+        result = await _in_io(
+            lambda: _writable_service(request).register(
+                payload.document_id,
+                actor_id=identity.actor_id,
+                role=identity.role.value,
+                notes=payload.notes,
+            )
         )
     except SourceDocumentError as exc:
         _raise_for(exc)
@@ -412,11 +426,13 @@ async def update_source_document(
     and the audit event names both revisions.
     """
     try:
-        result = _writable_service(request).update(
-            payload.document_id,
-            actor_id=identity.actor_id,
-            role=identity.role.value,
-            notes=payload.notes,
+        result = await _in_io(
+            lambda: _writable_service(request).update(
+                payload.document_id,
+                actor_id=identity.actor_id,
+                role=identity.role.value,
+                notes=payload.notes,
+            )
         )
     except SourceDocumentError as exc:
         _raise_for(exc)
@@ -436,11 +452,13 @@ async def retire_source_document(
 ) -> SourceDocumentView:
     """Stop vouching for a document; the entry stays as history."""
     try:
-        result = _writable_service(request).retire(
-            payload.document_id,
-            actor_id=identity.actor_id,
-            role=identity.role.value,
-            reason=payload.reason,
+        result = await _in_io(
+            lambda: _writable_service(request).retire(
+                payload.document_id,
+                actor_id=identity.actor_id,
+                role=identity.role.value,
+                reason=payload.reason,
+            )
         )
     except SourceDocumentError as exc:
         _raise_for(exc)
@@ -463,8 +481,10 @@ async def backfill_source_documents(
     registered; corpus pointers are counted and skipped by design. Safe to
     repeat — a second call reports ``already_registered`` and writes nothing.
     """
-    report: BackfillReport = _writable_service(request).backfill(
-        actor_id=f"backfill:{identity.actor_id}", role=identity.role.value
+    report: BackfillReport = await _in_io(
+        lambda: _writable_service(request).backfill(
+            actor_id=f"backfill:{identity.actor_id}", role=identity.role.value
+        )
     )
     return BackfillView(
         scanned_versions=report.scanned_versions,

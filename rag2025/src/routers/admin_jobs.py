@@ -27,6 +27,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 
 from src.domain.admin_identity import AdminAction, Identity
+from src.app.executors import IO_EXECUTOR
 from src.domain.audit import AuditAction, AuditEvent, TargetKind
 from src.routers.admin_auth import require_action
 from src.routers.admin_rate_limit import admin_rate_limit
@@ -146,8 +147,8 @@ def _ledger(request: Request):
     return ledger
 
 
-def _record(ledger, action: AuditAction, job_id: uuid.UUID, identity: Identity, after: str) -> None:
-    ledger.append(
+async def _record(ledger, action: AuditAction, job_id: uuid.UUID, identity: Identity, after: str) -> None:
+    await ledger.aappend(
         AuditEvent(
             action=action,
             actor_id=identity.actor_id,
@@ -156,7 +157,8 @@ def _record(ledger, action: AuditAction, job_id: uuid.UUID, identity: Identity, 
             target_kind=TargetKind.JOB,
             timestamp=datetime.now(timezone.utc),
             reason=f"job moved to {after}",
-        )
+        ),
+        executor=IO_EXECUTOR,
     )
 
 
@@ -219,7 +221,7 @@ async def retry_job(
                 detail=f"job is '{exists._mapping['state']}', only 'failed_terminal' can be retried",
             )
     state = row._mapping["state"]
-    _record(ledger, AuditAction.JOB_RETRY, job_id, identity, state)
+    await _record(ledger, AuditAction.JOB_RETRY, job_id, identity, state)
     return JobTransition(job_id=job_id, state=state, actor_id=identity.actor_id)
 
 
@@ -242,7 +244,7 @@ async def cancel_job(
                 detail=f"job is '{exists._mapping['state']}' and cannot be cancelled",
             )
     state = row._mapping["state"]
-    _record(ledger, AuditAction.JOB_CANCEL, job_id, identity, state)
+    await _record(ledger, AuditAction.JOB_CANCEL, job_id, identity, state)
     return JobTransition(job_id=job_id, state=state, actor_id=identity.actor_id)
 
 
