@@ -10,13 +10,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import tempfile
 import uuid
+from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field, computed_field
 from sqlalchemy import text
 
+from src.app.executors import IO_EXECUTOR
 from src.domain.admin_identity import AdminAction, Identity
 from src.routers.admin_auth import current_identity, require_action
 from src.routers.admin_rate_limit import upload_rate_limit
@@ -40,6 +44,52 @@ router = APIRouter(prefix="/source-documents", tags=["admin-document-upload"])
 #: Route budget: 20 MB per upload. Above it the request is 400 — the
 #: operator splits the document or re-scans smaller, never silently drops.
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+#: Upload is copied to disk in chunks of this size; never the whole body in RAM.
+CHUNK_SIZE = 1024 * 1024
+#: Only this many uploads may parse at once; others get 429 immediately.
+PARSE_MAX_CONCURRENT_DEFAULT = 1
+BUSY_MESSAGE = "Hệ thống đang xử lý một tài liệu khác, vui lòng thử lại sau ít phút"
+BUSY_RETRY_AFTER_S = 30
+_active_parses = 0
+
+
+def _parse_limit() -> int:
+    try:
+        return max(1, int(os.getenv("PARSE_MAX_CONCURRENT", PARSE_MAX_CONCURRENT_DEFAULT)))
+    except ValueError:
+        return PARSE_MAX_CONCURRENT_DEFAULT
+
+
+async def _spool_upload(file: UploadFile) -> Path:
+    """Copy the upload to a temp file chunk by chunk; 413 once over the cap."""
+    loop = asyncio.get_running_loop()
+    fd, name = tempfile.mkstemp(prefix="upload-", suffix=".part")
+    path = Path(name)
+    total = 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            while True:
+                chunk = await file.read(CHUNK_SIZE)
+                if not chunk:
+                    break
+                total += len(chunk)
+                if total > MAX_UPLOAD_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail=f"file exceeds {MAX_UPLOAD_BYTES} bytes; the limit is {MAX_UPLOAD_BYTES}",
+                    )
+                await loop.run_in_executor(IO_EXECUTOR, out.write, chunk)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def _parse_from_path(service, path: Path, filename: str, **kwargs):
+    """Runs on IO_EXECUTOR: read the spooled file and register it."""
+    return service.upload_document(path.read_bytes(), filename, **kwargs)
+
+
 #: Pages the parser will read before it stops and asks for a smaller file.
 MAX_PAGES = 300
 
@@ -166,33 +216,44 @@ async def upload_source_document(
       isolation is the whole point of the ticket;
     - an XLSX drafts one record per data row (ticket T17).
     """
-    raw: bytes = await file.read(MAX_UPLOAD_BYTES + 1)
-    if len(raw) > MAX_UPLOAD_BYTES:
+    global _active_parses
+    if _active_parses >= _parse_limit():
         raise HTTPException(
-            status_code=400,
-            detail=f"file is {len(raw)} bytes; the limit is {MAX_UPLOAD_BYTES}",
+            status_code=429,
+            detail=BUSY_MESSAGE,
+            headers={"Retry-After": str(BUSY_RETRY_AFTER_S)},
         )
-
-    service = _writable_service(request)
-    filename = file.filename or "upload"
+    _active_parses += 1
     try:
-        result = await asyncio.to_thread(
-            service.upload_document,
-            raw,
-            filename,
-            actor_id=identity.actor_id,
-            role=identity.role.value,
-            max_pages=MAX_PAGES,
-        )
-    except SourceDocumentError as exc:
-        status = _UPLOAD_ERRORS.get(type(exc), 400)
-        if isinstance(exc, UploadParseFailed) and exc.code == "PARSE_MEMORY_LIMIT":
-            # The only coded refusal: a server resource limit (503), not a bad file.
-            raise HTTPException(
-                status_code=503,
-                detail={"code": exc.code, "message": str(exc)},
-            ) from exc
-        raise HTTPException(status_code=status, detail=str(exc)) from exc
+        service = _writable_service(request)
+        filename = file.filename or "upload"
+        path = await _spool_upload(file)
+        try:
+            loop = asyncio.get_running_loop()
+            result = await loop.run_in_executor(
+                IO_EXECUTOR,
+                lambda: _parse_from_path(
+                    service,
+                    path,
+                    filename,
+                    actor_id=identity.actor_id,
+                    role=identity.role.value,
+                    max_pages=MAX_PAGES,
+                ),
+            )
+        except SourceDocumentError as exc:
+            status = _UPLOAD_ERRORS.get(type(exc), 400)
+            if isinstance(exc, UploadParseFailed) and exc.code == "PARSE_MEMORY_LIMIT":
+                # The only coded refusal: a server resource limit (503), not a bad file.
+                raise HTTPException(
+                    status_code=503,
+                    detail={"code": exc.code, "message": str(exc)},
+                ) from exc
+            raise HTTPException(status_code=status, detail=str(exc)) from exc
+        finally:
+            path.unlink(missing_ok=True)
+    finally:
+        _active_parses -= 1
     engine = getattr(request.app.state, "db_engine", None)
     if engine is not None:
         await _record_parse_job(engine, result, actor_id=identity.actor_id)

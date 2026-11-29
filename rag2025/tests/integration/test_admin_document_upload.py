@@ -472,7 +472,7 @@ def test_oversized_stream_rejected_without_full_read(client: TestClient) -> None
     body = b"%PDF-1.4\n" + b"x" * (upload_module.MAX_UPLOAD_BYTES + 1)
     response = _upload(client, "big.pdf", body)
 
-    assert response.status_code == 400
+    assert response.status_code == 413
     detail = response.json()["detail"]
     assert f"the limit is {upload_module.MAX_UPLOAD_BYTES}" in detail
     assert "bytes" in detail
