@@ -81,8 +81,8 @@ def _good_json_response(payload: dict) -> MagicMock:
 
 
 def test_constants_are_bounded():
-    """The retry constants must encode the perf fix: chat keeps 4, json_mode drops to 2."""
-    assert CHAT_MAX_ATTEMPTS == 4, "chat path must keep 4 attempts (gen can hit transient 5xx)"
+    """The retry constants must encode the launch budget: chat 2 attempts, json_mode 2."""
+    assert CHAT_MAX_ATTEMPTS == 2, "chat path gets 2 attempts (LLM_CHAT_MAX_ATTEMPTS default)"
     assert JSON_MODE_MAX_ATTEMPTS == 2, (
         "json_mode must cap at 2 to prevent the 30-60s retry storm on empty body"
     )
@@ -157,9 +157,8 @@ async def test_chat_json_per_provider_budget_then_fallback_provider():
 
 
 @pytest.mark.asyncio
-async def test_chat_path_retains_wider_retry_budget():
-    """chat (non-json) path must NOT be reduced to 2 attempts. Streaming
-    generation legitimately hits transient 5xx — keep CHAT_MAX_ATTEMPTS=4."""
+async def test_chat_path_uses_chat_retry_budget():
+    """chat (non-json) path uses CHAT_MAX_ATTEMPTS (2) per provider."""
     from services import llm_client as lc
     from services.llm_client import ProviderConfig
 
@@ -192,7 +191,7 @@ async def test_chat_path_retains_wider_retry_budget():
     assert call_count == lc.CHAT_MAX_ATTEMPTS, (
         f"chat path must make {lc.CHAT_MAX_ATTEMPTS} attempts, got {call_count}"
     )
-    assert call_count > lc.JSON_MODE_MAX_ATTEMPTS
+    assert call_count == 2
 
     await c.close()
 

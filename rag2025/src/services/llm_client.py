@@ -17,15 +17,17 @@ Design principles:
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Dict, List, Optional, Tuple
+from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional, Tuple
 
 from config.request_context import get_request_id, reset_request_id, set_request_id
+from .circuit_breaker import BreakerOpen, CircuitBreaker
 import httpx
 from loguru import logger
 from openai import (
@@ -50,13 +52,83 @@ from tenacity import (
 # legitimate generation can hit transient 5xx; json_mode/classify gets a tight
 # budget because empty-body responses from the ns24 gateway are persistent and
 # burning 4 attempts × 1-8s backoff drove router_classify p95=11.6s, max=60s.
-CHAT_MAX_ATTEMPTS = 4
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except ValueError:
+        return default
+
+
+# Launch capacity budget (2 vCPU origin). Chat gets two attempts; a hung or
+# saturated gateway must fail fast so callers can degrade instead of queueing.
+CHAT_MAX_ATTEMPTS = _env_int("LLM_CHAT_MAX_ATTEMPTS", 2)
 JSON_MODE_MAX_ATTEMPTS = 2
+LLM_GEN_TIMEOUT_S = _env_float("LLM_GEN_TIMEOUT_S", 25.0)
+LLM_MAX_CONCURRENCY = _env_int("LLM_MAX_CONCURRENCY", 12)
+LLM_QUEUE_TIMEOUT_S = _env_float("LLM_QUEUE_TIMEOUT_S", 3.0)
+LLM_BREAKER_FAIL_THRESHOLD = 5
+LLM_BREAKER_WINDOW_S = 30.0
+LLM_BREAKER_OPEN_S = 20.0
 
 # httpx.Timeout: bound the read side so a stalled response fails at ~30s
 # instead of hanging. 30s is safe for SSE streaming generation (gen p95 ~3.5s).
 LLM_READ_TIMEOUT_S = 30.0
 LLM_CONNECT_TIMEOUT_S = 10.0
+# Waiting for a free pooled connection fails in 2s, not 10s.
+LLM_POOL_TIMEOUT_S = 2.0
+
+
+class LLMUnavailable(RuntimeError):
+    """The gateway cannot serve this call now: breaker open, queue wait expired,
+    or every attempt failed. Callers catch this to degrade. Subclasses
+    RuntimeError so existing `except RuntimeError` handlers keep working."""
+
+
+_breakers: Dict[str, CircuitBreaker] = {}
+_breakers_lock = threading.Lock()
+_sem_loop: Optional[asyncio.AbstractEventLoop] = None
+_sem: Optional[asyncio.Semaphore] = None
+
+
+def get_provider_breaker(name: str) -> CircuitBreaker:
+    """One breaker per provider entry (name/model): a failing model trips alone."""
+    with _breakers_lock:
+        breaker = _breakers.get(name)
+        if breaker is None:
+            breaker = CircuitBreaker(
+                fail_threshold=LLM_BREAKER_FAIL_THRESHOLD,
+                window_s=LLM_BREAKER_WINDOW_S,
+                open_s=LLM_BREAKER_OPEN_S,
+            )
+            _breakers[name] = breaker
+        return breaker
+
+
+def reset_llm_breakers() -> None:
+    with _breakers_lock:
+        _breakers.clear()
+
+
+def _concurrency_gate() -> asyncio.Semaphore:
+    """Process-wide cap on in-flight provider calls, one semaphore per event loop."""
+    global _sem_loop, _sem
+    loop = asyncio.get_running_loop()
+    if _sem is None or _sem_loop is not loop:
+        _sem_loop, _sem = loop, asyncio.Semaphore(LLM_MAX_CONCURRENCY)
+    return _sem
+
+
+def _counts_as_gateway_failure(exc: BaseException) -> bool:
+    """Timeouts and transient 5xx/connection errors trip the breaker; a 4xx
+    means the gateway answered, so it does not."""
+    return isinstance(exc, asyncio.TimeoutError) or _is_retryable_llm_error(exc)
 
 # --- T12: per-call token accounting (R2 — LLM cost was never measured) ---
 # One record per provider call: retries, stream, and sub-calls (router/hyde/
@@ -600,7 +672,7 @@ class UnifiedLLMClient:
                 connect=LLM_CONNECT_TIMEOUT_S,
                 read=LLM_READ_TIMEOUT_S,
                 write=LLM_CONNECT_TIMEOUT_S,
-                pool=LLM_CONNECT_TIMEOUT_S,
+                pool=LLM_POOL_TIMEOUT_S,
             ),
         )
 
@@ -618,6 +690,7 @@ class UnifiedLLMClient:
             api_key=provider.api_key,
             base_url=provider.base_url,
             http_client=self._http_client,
+            max_retries=0,
         )
 
     async def close(self) -> None:
@@ -682,7 +755,59 @@ class UnifiedLLMClient:
             provider, messages, temperature, max_tokens, json_mode=True
         )
 
+    async def _guarded_call(
+        self, provider: ProviderConfig, call: Callable[[], Awaitable[Any]]
+    ) -> Any:
+        """Run one provider attempt behind the concurrency cap and the breaker.
+
+        Queue wait is bounded by LLM_QUEUE_TIMEOUT_S, refused calls never reach
+        the network while the breaker is open, and the attempt itself is bounded
+        by LLM_GEN_TIMEOUT_S.
+        """
+        breaker = get_provider_breaker(f"{provider.name}/{provider.model}")
+        gate = _concurrency_gate()
+        try:
+            await asyncio.wait_for(gate.acquire(), timeout=LLM_QUEUE_TIMEOUT_S)
+        except asyncio.TimeoutError as exc:
+            raise LLMUnavailable(
+                f"LLM queue wait exceeded {LLM_QUEUE_TIMEOUT_S}s (role={self._role})"
+            ) from exc
+        try:
+            try:
+                breaker.allow()
+            except BreakerOpen as exc:
+                raise LLMUnavailable(
+                    f"LLM breaker open for provider={provider.name} (role={self._role})"
+                ) from exc
+            try:
+                result = await asyncio.wait_for(call(), timeout=LLM_GEN_TIMEOUT_S)
+            except asyncio.CancelledError:
+                breaker.abandon()
+                raise
+            except BaseException as exc:
+                breaker.record(not _counts_as_gateway_failure(exc))
+                raise
+            breaker.record(True)
+            return result
+        finally:
+            gate.release()
+
     async def _call_provider(
+        self,
+        provider: ProviderConfig,
+        messages: List[Dict[str, str]],
+        temperature: float,
+        max_tokens: int,
+        json_mode: bool,
+    ) -> LLMResponse:
+        return await self._guarded_call(
+            provider,
+            lambda: self._call_provider_once(
+                provider, messages, temperature, max_tokens, json_mode
+            ),
+        )
+
+    async def _call_provider_once(
         self,
         provider: ProviderConfig,
         messages: List[Dict[str, str]],
@@ -880,12 +1005,15 @@ class UnifiedLLMClient:
         Returns the list of token strings so the caller can replay them
         after a provider fallback switch without losing earlier tokens.
         """
-        pieces: List[str] = []
-        async for piece in self._call_provider_stream(
-            provider, messages, temperature, max_tokens
-        ):
-            pieces.append(piece)
-        return pieces
+        async def _collect() -> List[str]:
+            pieces: List[str] = []
+            async for piece in self._call_provider_stream(
+                provider, messages, temperature, max_tokens
+            ):
+                pieces.append(piece)
+            return pieces
+
+        return await self._guarded_call(provider, _collect)
 
     def _exhausted_message(self, operation: str) -> str:
         """Error text that names the role and the models actually tried."""
@@ -934,7 +1062,7 @@ class UnifiedLLMClient:
             except Exception as exc:
                 logger.warning(f"LLM [{provider.name}/{provider.model}] failed: {exc}")
 
-        raise RuntimeError(self._exhausted_message("chat"))
+        raise LLMUnavailable(self._exhausted_message("chat"))
 
     async def chat_stream(
         self,
@@ -969,7 +1097,7 @@ class UnifiedLLMClient:
             except Exception as exc:
                 logger.warning(f"LLM stream [{provider.name}/{provider.model}] failed: {exc}")
 
-        raise RuntimeError(self._exhausted_message("chat_stream"))
+        raise LLMUnavailable(self._exhausted_message("chat_stream"))
 
     async def chat_json(
         self,
@@ -1025,7 +1153,7 @@ class UnifiedLLMClient:
                     f"LLM JSON [{provider.name}/{provider.model}] json_mode=False fallback failed: {exc}"
                 )
 
-        raise RuntimeError(self._exhausted_message("chat_json"))
+        raise LLMUnavailable(self._exhausted_message("chat_json"))
 
 
 # --- Client singletons, one per call-site role ---

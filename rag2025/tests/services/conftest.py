@@ -63,6 +63,19 @@ def _reset_year_state() -> Generator[None, None, None]:
     _reload_year_modules()
 
 
+@pytest.fixture(autouse=True)
+def _reset_llm_breakers() -> Generator[None, None, None]:
+    """The provider breaker registry is process-wide; start every test closed."""
+    def _reset() -> None:
+        for mod_name in ("services.llm_client", "src.services.llm_client"):
+            mod = sys.modules.get(mod_name)
+            if mod is not None:
+                mod.reset_llm_breakers()
+    _reset()
+    yield
+    _reset()
+
+
 def _reload_year_modules() -> None:
     """Reload temporal_authority -> aggregation_rules -> aggregation_booster
     in both `src.services.*` and `services.*` namespaces to re-derive `_YEAR`."""
