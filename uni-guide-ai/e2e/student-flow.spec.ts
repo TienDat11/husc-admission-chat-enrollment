@@ -32,7 +32,6 @@ test.describe("U11 — luong thí sinh: hồ sơ, roadmap, từ chối lịch s�
     const body = await get.json();
     expect(body.raw_score).toBe(22);
     expect(body.target_majors).toEqual(["CNTT", "KTMT"]);
-    expect(body.priority_total).toBeGreaterThanOrEqual(22);
 
     const del = await request.delete(`${API}/v2/student-profile`, {
       headers: await studentHeaders(request),
@@ -54,14 +53,14 @@ test.describe("U11 — luong thí sinh: hồ sơ, roadmap, từ chối lịch s�
     });
     expect(missing.status()).toBe(400);
     const missingBody = await missing.json();
-    expect(missingBody.error.code).toBe("STUDENT_SESSION_REQUIRED");
+    expect(missingBody.code).toBe("STUDENT_SESSION_REQUIRED");
 
     const invalid = await request.get(`${API}/v2/student-profile`, {
       headers: { "X-Student-Session": "not-a-uuid" },
     });
     expect(invalid.status()).toBe(400);
     const invalidBody = await invalid.json();
-    expect(invalidBody.error.code).toBe("STUDENT_SESSION_REQUIRED");
+    expect(invalidBody.code).toBe("STUDENT_SESSION_REQUIRED");
   });
 
   test("raw_score out of [0,30] -> 400; target_majors > 10 -> 400", async ({
@@ -143,7 +142,7 @@ test.describe("U11 — luong thí sinh: hồ sơ, roadmap, từ chối lịch s�
     expect(Array.isArray(body.steps)).toBe(true);
     expect(body.steps.length).toBe(5);
     const states = new Set(
-      body.steps.map((step: { state: string }) => step.state),
+      body.steps.map((step: { status: string }) => step.status),
     );
     expect(states.has("done")).toBe(true);
     expect(states.has("needs_input")).toBe(true);

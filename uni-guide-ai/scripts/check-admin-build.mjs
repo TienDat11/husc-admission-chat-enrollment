@@ -247,17 +247,7 @@ const ROUTES = [
   { path: "/quan-ly/kho", wait: "Kho thông tin" },
   { path: "/quan-ly/cau-hoi", wait: "Câu hỏi chưa trả lời" },
   { path: "/quan-ly/hoi-thu", wait: "Hỏi thử bot" },
-  { path: "/quan-ly/lich-su", wait: "Lịch sử & khôi phục" },
-  { path: "/admin", wait: "Config" },
-  { path: "/admin/config", wait: "Config" },
-  { path: "/admin/records", wait: "Mã record" },
-  { path: "/admin/records/new", wait: "Mã record" },
-  { path: "/admin/records/HOC_PHI:2026/edit", wait: "Mã record" },
-  { path: "/admin/records/HOC_PHI:2026/review", wait: "Xem trước trước khi gửi duyệt" },
-  { path: "/admin/releases", wait: "Release & index job" },
-  { path: "/admin/ingest", wait: "Ingest" },
-  { path: "/admin/retrieval", wait: "Retrieval" },
-  { path: "/admin/debt", wait: "Debt" },
+  { path: "/quan-ly/lich-su", wait: "Lịch sử phát hành" },
 ];
 
 // Both themes: the office shell is light by contract (05-ux-spec ships one

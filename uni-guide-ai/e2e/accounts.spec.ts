@@ -19,6 +19,13 @@ const ROWS = [
     disabled: false,
     last_login_at: null,
   },
+  {
+    subject_id: "33333333-3333-4333-8333-333333333333",
+    actor_id: "cb.quan-tri-2",
+    role: "admin",
+    disabled: false,
+    last_login_at: null,
+  },
 ];
 
 async function mockAdmin(page: Page, identity: object, onWrite?: (route: Route) => Promise<void>) {
@@ -82,7 +89,7 @@ test("demoting the last admin shows the LAST_ADMIN refusal", async ({ page }) =>
 
   await page.goto("/quan-ly/tai-khoan");
   await page.getByLabel("Ghi chú lý do cấp hoặc đổi quyền (lưu vào nhật ký kiểm toán)").fill("Đổi vai trò");
-  await page.getByLabel("Vai trò của cb.quan-tri").selectOption("editor");
+  await page.getByLabel("Vai trò của cb.quan-tri-2").selectOption("editor");
 
   await expect(page.getByText("Không thể bỏ quyền hoặc khóa quản trị viên cuối cùng.")).toBeVisible();
 });

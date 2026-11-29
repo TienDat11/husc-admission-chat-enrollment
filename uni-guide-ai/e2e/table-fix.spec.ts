@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 const DOC_ID = "THONG_TIN_TUYEN_SINH_2026.pdf";
 
 async function mockExceptions(page: Page) {
+  let inserted = false;
   await page.route(/\/admin\/source-documents\/[^/]+\/exceptions$/, (route) =>
     route.fulfill({
       json: {
@@ -19,7 +20,7 @@ async function mockExceptions(page: Page) {
             block_type: "TABLE",
             text: "Hoc phi nganh Cong nghe thong tin 2026-2027",
             state: "open",
-            warnings: ["TABLE_CELL_DROP_SUSPECTED"],
+            warnings: inserted ? [] : ["TABLE_CELL_DROP_SUSPECTED"],
             missing_pypdf_rows: [3, 7],
             coordinate_key: null,
             version: 1,
@@ -70,11 +71,12 @@ async function mockExceptions(page: Page) {
     await route.fulfill({ status: 404 });
   });
 
-  await page.route(/\/admin\/source-documents\/[^/]+\/blocks\/[^/]+\/insert-missing-rows$/, (route) =>
-    route.fulfill({
+  await page.route(/\/admin\/source-documents\/[^/]+\/blocks\/[^/]+\/insert-missing-rows$/, (route) => {
+    inserted = true;
+    return route.fulfill({
       json: { block_id: "block:table-5", inserted: 2, state: "fixed", cleared_blockers: ["TABLE_CELL_DROP_SUSPECTED"] },
-    }),
-  );
+    });
+  });
 
   await page.route(/\/admin\/source-documents\/[^/]+\/reocr$/, (route) =>
     route.fulfill({ status: 202, json: { job_id: "job-reocr-1", state: "queued", page_numbers: [5, 9] } }),
@@ -117,7 +119,7 @@ async function mockExceptions(page: Page) {
 
 test("exception list shows blockers and submit is blocked", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   await expect(page.getByRole("heading", { name: /Xử lý ngoại lệ tài liệu/ })).toBeVisible();
   await expect(page.getByText("Bảng thiếu dòng")).toBeVisible();
@@ -127,7 +129,7 @@ test("exception list shows blockers and submit is blocked", async ({ page }) => 
 
 test("1-click insert missing rows clears TABLE_CELL_DROP_SUSPECTED", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   await page.getByRole("button", { name: /Chèn dòng thiếu/ }).click();
   await expect(page.getByText("Bảng thiếu dòng")).not.toBeVisible();
@@ -135,7 +137,7 @@ test("1-click insert missing rows clears TABLE_CELL_DROP_SUSPECTED", async ({ pa
 
 test("Excel paste modal opens, parses TSV, and submits", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   // Open the paste modal via the block row action
   await page.getByRole("button", { name: /Dán từ Excel/ }).click();
@@ -147,13 +149,13 @@ test("Excel paste modal opens, parses TSV, and submits", async ({ page }) => {
   await textarea.press("Control+a");
   await textarea.type("Ngành\tHọc phí 2026\tTrạng thái\nCông nghệ\t18.500.000\tCập nhật\n");
 
-  await page.getByRole("button", { name: /Luu bang/ }).click();
+  await page.getByRole("button", { name: /Lưu bảng/ }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
 });
 
 test("Excel paste modal: Esc restores focus to trigger", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   const trigger = page.getByRole("button", { name: /Dán từ Excel/ });
   await trigger.click();
@@ -166,16 +168,16 @@ test("Excel paste modal: Esc restores focus to trigger", async ({ page }) => {
 
 test("chunk preview histogram renders with warnings", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   await page.getByRole("button", { name: /Chạy xem trước/ }).click();
-  await expect(page.getByText(/tổng chunk/)).toBeVisible();
-  await expect(page.getByText(/300 token/)).toBeVisible();
+  await expect(page.getByText(/Tổng chunks/)).toBeVisible();
+  await expect(page.getByText(/Tổng token: 300/)).toBeVisible();
 });
 
 test("submit unblocked when all blockers resolved", async ({ page }) => {
   await mockExceptions(page);
-  await page.goto(`/quan-ly/them/ngoai-le?documentId=${DOC_ID}`);
+  await page.goto(`/quan-ly/them/ngoai-le/${DOC_ID}`);
 
   // Resolve all blockers first
   await page.getByRole("button", { name: /Chèn dòng thiếu/ }).click();
