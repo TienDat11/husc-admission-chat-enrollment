@@ -32,6 +32,7 @@ from services.lancedb_retrieval import (
     YEAR_BOOST_FACTOR,
     OLD_YEAR_DEMOTE_FACTOR,
 )
+from services.bm25_precomputed import PrecomputedBM25
 from services.vietnamese_analyzer import (
     ANALYZER_VERSION,
     analyze,
@@ -76,6 +77,8 @@ class HybridSearchService:
         self._retriever = lancedb_retriever
         self._settings = settings
         self._bm25: Optional[BM25Okapi] = None
+        # Serving-path scorer built from _bm25 at index time (see bm25_precomputed).
+        self._bm25_precomputed: Optional[PrecomputedBM25] = None
         self._corpus_docs: List[RetrievedDocument] = []
         # T15 effectiveness law: flat eligibility bounds per chunk_id,
         # so the per-request sparse filter can drop a chunk that expired
@@ -235,6 +238,7 @@ class HybridSearchService:
                 return False
 
             self._bm25 = BM25Okapi(tokenized_corpus)
+            self._bm25_precomputed = PrecomputedBM25(self._bm25)
             if len(releases) > 1:
                 # A served table spanning two releases is a partial publish: the
                 # sparse index would then be built from a mix the dense side
@@ -405,7 +409,8 @@ class HybridSearchService:
             logger.warning("_bm25_search called with empty token list — returning []")
             return []
 
-        scores = self._bm25.get_scores(tokens)
+        scorer = self._bm25_precomputed if self._bm25_precomputed is not None else self._bm25
+        scores = scorer.get_scores(tokens)
         if analyzed.codes:
             scores = self._apply_exact_code_boost(scores, analyzed.codes)
 
