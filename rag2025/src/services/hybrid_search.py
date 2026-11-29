@@ -12,6 +12,8 @@ offers to the fusion.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import hashlib
 import json
 import logging
@@ -34,6 +36,7 @@ from services.vietnamese_analyzer import (
     ANALYZER_VERSION,
     analyze,
 )
+from app.executors import RETRIEVAL_EXECUTOR
 from config.settings import RAGSettings
 
 logger = logging.getLogger(__name__)
@@ -309,11 +312,24 @@ class HybridSearchService:
         """
         Hybrid retrieval: dense search + BM25 sparse -> RRF fusion.
 
-        Falls back to dense-only if BM25 index unavailable.
-        NOTE: retrieve() is async but calls sync LanceDB — no run_in_threadpool needed
-        because LanceDB is embedded (in-process); there is no network or kernel I/O
-        that would block the event loop. If LanceDB is ever switched to remote mode, revisit.
+        The whole pipeline is CPU-bound (LanceDB scan, BM25 get_scores, filter,
+        RRF), so it runs on CPU_EXECUTOR and the event loop stays free for other
+        requests. Falls back to dense-only if BM25 index unavailable.
         """
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(
+            RETRIEVAL_EXECUTOR,
+            functools.partial(self._retrieve_sync, query, query_vector, top_k, metadata_filter),
+        )
+
+    def _retrieve_sync(
+        self,
+        query: str,
+        query_vector: List[float],
+        top_k: int,
+        metadata_filter: Optional[Dict[str, Any]],
+    ) -> RetrievalResult:
+        """Blocking body of retrieve(); call it only from a worker thread."""
         # Inject query text into metadata_filter so temporal filter can detect
         # historical intent (e.g. "so sánh 2024 và 2025")
         mf = metadata_filter or {}
