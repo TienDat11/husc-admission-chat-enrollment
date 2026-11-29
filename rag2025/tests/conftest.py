@@ -49,6 +49,7 @@ import pytest
 # pinning APP_ENV here keeps a local dotenv value of "prod" from leaking into the whole
 # session and failing dev-fallback tests (tests/routers/test_meta.py) in subset runs.
 os.environ.setdefault("APP_ENV", "test")
+os.environ.setdefault("DB_POOL_SIZE", "0")  # tests keep NullPool: TestClient and uvicorn use separate event loops
 
 
 @pytest.fixture(autouse=True)

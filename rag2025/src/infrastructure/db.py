@@ -70,10 +70,36 @@ def head_revision() -> str:
     return ScriptDirectory.from_config(cfg).get_current_head()
 
 
+def _env_int(name: str) -> Optional[int]:
+    raw = os.getenv(name, "").strip()
+    return int(raw) if raw else None
+
+
 def create_db_engine(url: Optional[str] = None) -> AsyncEngine:
-    # NullPool: one connection per use, so the engine is safe across the event
-    # loops that TestClient and uvicorn create. Pooling can be added later.
-    return create_async_engine(url or database_url(), poolclass=NullPool)
+    # DB_POOL_SIZE <= 0 keeps NullPool (one connection per use). The test suite
+    # relies on it: TestClient and uvicorn run separate event loops, and pooled
+    # asyncpg connections must not cross them.
+    pool_size = _env_int("DB_POOL_SIZE")
+    if pool_size is None:
+        pool_size = 5
+    engine_kwargs: dict[str, Any] = {}
+    if pool_size <= 0:
+        engine_kwargs["poolclass"] = NullPool
+    else:
+        engine_kwargs.update(
+            pool_size=pool_size,
+            max_overflow=5,
+            pool_pre_ping=True,
+            pool_recycle=300,
+            pool_timeout=3,
+        )
+    # statement_cache_size=0 is required behind a transaction-mode pooler (e.g.
+    # PgBouncer or Supavisor on port 6543), where prepared statements cannot be
+    # reused across backend connections. Unset keeps the asyncpg default.
+    statement_cache_size = _env_int("DB_STATEMENT_CACHE_SIZE")
+    if statement_cache_size is not None:
+        engine_kwargs["connect_args"] = {"statement_cache_size": statement_cache_size}
+    return create_async_engine(url or database_url(), **engine_kwargs)
 
 
 @asynccontextmanager

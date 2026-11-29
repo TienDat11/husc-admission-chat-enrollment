@@ -8,14 +8,33 @@ Supports multiple embedding families:
 
 @spec(S10.B2) — Lazy loading: model loaded on first encode call, not at import/init.
 """
+import asyncio
+import os
 import threading
+import unicodedata
+from collections import OrderedDict
 from pathlib import Path
 from typing import List
 
 import numpy as np
 from loguru import logger
 
+from app.executors import CPU_EXECUTOR
 from config.settings import RAGSettings
+from services.admission import AdmissionGate
+
+
+def _env_int(name: str, default: int) -> int:
+    return int(os.getenv(name, str(default)))
+
+
+def _env_float(name: str, default: float) -> float:
+    return float(os.getenv(name, str(default)))
+
+
+def _normalize_query(query: str) -> str:
+    """Cache-key normalisation: NFC, casefold, collapsed whitespace."""
+    return " ".join(unicodedata.normalize("NFC", query).casefold().split())
 
 
 class EmbeddingService:
@@ -38,6 +57,17 @@ class EmbeddingService:
         self._model = None
         self._lock = threading.Lock()
 
+        # Async query path: bounded LRU cache + admission gate in front of CPU_EXECUTOR.
+        self._cache_max = _env_int("EMBED_CACHE_MAX", 5000)
+        self._cache = OrderedDict()
+        self._cache_lock = threading.Lock()
+        self._gate = AdmissionGate(
+            max_inflight=_env_int("EMBED_MAX_INFLIGHT", 2),
+            max_queue=_env_int("EMBED_MAX_QUEUE", 8),
+            queue_timeout_s=_env_float("EMBED_QUEUE_TIMEOUT_S", 2.0),
+        )
+        self._torch_threads = _env_int("EMBED_TORCH_THREADS", 2)
+
         logger.info(
             f"EmbeddingService configured (lazy): {self.model_name} "
             f"(provider={self.provider}, dim={self.expected_dim})"
@@ -51,7 +81,10 @@ class EmbeddingService:
             if self._model is not None:  # double-check after acquiring lock
                 return
             logger.info(f"Lazy-loading embedding model: {self.model_name}")
+            import torch
             from sentence_transformers import SentenceTransformer
+
+            torch.set_num_threads(self._torch_threads)
 
             self._model = SentenceTransformer(
                 self.model_name,
@@ -141,6 +174,43 @@ class EmbeddingService:
             )
 
         return embedding
+
+    def warm(self) -> None:
+        """Load the model and encode one sample so the first real request is not cold."""
+        self._ensure_loaded()
+        self.encode_query("khởi động")
+
+    def _cache_get(self, key: tuple) -> np.ndarray | None:
+        with self._cache_lock:
+            value = self._cache.get(key)
+            if value is not None:
+                self._cache.move_to_end(key)
+            return value
+
+    def _cache_put(self, key: tuple, value: np.ndarray) -> None:
+        if self._cache_max <= 0:
+            return
+        with self._cache_lock:
+            self._cache[key] = value
+            self._cache.move_to_end(key)
+            while len(self._cache) > self._cache_max:
+                self._cache.popitem(last=False)
+
+    async def aencode_query(self, query: str, generation: int = 0) -> np.ndarray:
+        """Cached, admission-controlled query encoding for async request handlers.
+
+        Raises `services.admission.Overloaded` when the gate is saturated.
+        """
+        key = (self.model_name, generation, _normalize_query(query))
+        cached = self._cache_get(key)
+        if cached is not None:
+            return cached.copy()
+        async with self._gate.slot():
+            embedding = await asyncio.get_running_loop().run_in_executor(
+                CPU_EXECUTOR, self.encode_query, query
+            )
+        self._cache_put(key, embedding)
+        return embedding.copy()
 
     def encode_documents(self, documents: List[str]) -> np.ndarray:
         """
