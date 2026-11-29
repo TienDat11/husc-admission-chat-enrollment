@@ -26,7 +26,7 @@ test.describe("Đăng nhập — bàn phím và khoá tạm thời", () => {
     await page.goto("/quan-ly/dang-nhap");
     for (let attempt = 0; attempt < 6; attempt += 1) {
       if (await lockBanner(page).isVisible()) break;
-      await page.locator("#login-actor").fill("e2e-lockout-probe");
+      await page.locator("#login-actor").fill("lockout-probe");
       await page.locator("#login-password").fill(`wrong-${attempt}`);
       await Promise.all([
         page.waitForResponse((response) => response.url().includes("/admin/login")),

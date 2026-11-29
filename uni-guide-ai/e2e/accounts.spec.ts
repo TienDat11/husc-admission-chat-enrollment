@@ -46,12 +46,12 @@ test("admin creates an account and sees the header token once", async ({ page })
   });
 
   await page.goto("/quan-ly/tai-khoan");
-  await expect(page.getByRole("heading", { name: "Tài khoản", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Quản lý tài khoản & Phân quyền cán bộ", exact: true })).toBeVisible();
 
-  await page.getByLabel("Lý do thay đổi (bắt buộc)").fill("Cấp quyền mới");
+  await page.getByLabel("Ghi chú lý do cấp hoặc đổi quyền (lưu vào nhật ký kiểm toán)").fill("Cấp quyền mới");
   await page.getByLabel("Tên đăng nhập").fill("cb.moi");
   await page.getByLabel("Cấp mã truy cập một lần").check();
-  await page.getByRole("button", { name: "Tạo tài khoản" }).click();
+  await page.getByRole("button", { name: "Lưu thông tin tài khoản →" }).click();
 
   await expect(page.getByText("tok-once-123")).toBeVisible();
   await expect(page.getByText("chỉ hiển thị lúc này")).toBeVisible();
@@ -81,7 +81,7 @@ test("demoting the last admin shows the LAST_ADMIN refusal", async ({ page }) =>
   });
 
   await page.goto("/quan-ly/tai-khoan");
-  await page.getByLabel("Lý do thay đổi (bắt buộc)").fill("Đổi vai trò");
+  await page.getByLabel("Ghi chú lý do cấp hoặc đổi quyền (lưu vào nhật ký kiểm toán)").fill("Đổi vai trò");
   await page.getByLabel("Vai trò của cb.quan-tri").selectOption("editor");
 
   await expect(page.getByText("Không thể bỏ quyền hoặc khóa quản trị viên cuối cùng.")).toBeVisible();

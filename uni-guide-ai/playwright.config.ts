@@ -43,6 +43,7 @@ export default defineConfig({
         PYTHONPATH: ".",
         STORE_BACKEND: "postgres",
         DATABASE_URL: databaseURL,
+        ALLOWED_ORIGINS: baseURL,
       },
     },
     {

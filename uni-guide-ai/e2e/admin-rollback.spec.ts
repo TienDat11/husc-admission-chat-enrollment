@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { loginAs } from "./admin-helpers";
 
 test("admin releases: activate ready release and rollback", async ({ page }) => {
-  await loginAs(page, "admin_e2e");
+  await loginAs(page, "e2e-admin");
 
   await page.goto("/quan-ly/releases");
   await expect(page.locator("h1")).toContainText(/Release|Phát hành/i);

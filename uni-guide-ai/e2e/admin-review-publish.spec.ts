@@ -2,7 +2,7 @@ import { test, expect } from "@playwright/test";
 import { loginAs } from "./admin-helpers";
 
 test("admin review page: batch approve and retrieval preview", async ({ page }) => {
-  await loginAs(page, "reviewer_e2e");
+  await loginAs(page, "e2e-reviewer");
 
   await page.goto("/quan-ly/review");
   await expect(page.locator("h1")).toContainText(/Duyệt|review/i);

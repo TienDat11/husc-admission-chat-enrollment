@@ -245,7 +245,7 @@ const ROUTES = [
   { path: "/quan-ly/them/qa", wait: "Gõ hỏi–đáp trực tiếp" },
   { path: "/quan-ly/cho-duyet", wait: "Chờ duyệt" },
   { path: "/quan-ly/kho", wait: "Kho thông tin" },
-  { path: "/quan-ly/cau-hoi", wait: "Câu hỏi bot chưa trả lời" },
+  { path: "/quan-ly/cau-hoi", wait: "Câu hỏi chưa trả lời" },
   { path: "/quan-ly/hoi-thu", wait: "Hỏi thử bot" },
   { path: "/quan-ly/lich-su", wait: "Lịch sử & khôi phục" },
   { path: "/admin", wait: "Config" },
@@ -290,11 +290,13 @@ for (const route of ROUTES) {
   // calls VITE_API_BASE_URL (http://localhost:8000 by default), a different
   // origin from this static server, so match on pathname and answer the CORS
   // preflight — otherwise the browser blocks the stubbed response.
-  const CORS_HEADERS = {
-    "access-control-allow-origin": "*",
+  // Echo the request Origin: the app sends credentials, so a "*" origin is rejected.
+  const corsHeaders = (request) => ({
+    "access-control-allow-origin": request.headers().origin ?? "*",
+    "access-control-allow-credentials": "true",
     "access-control-allow-headers": "*",
     "access-control-allow-methods": "GET,POST,PUT,PATCH,DELETE,OPTIONS",
-  };
+  });
   await page.setRequestInterception(true);
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -302,7 +304,7 @@ for (const route of ROUTES) {
       request.method() === "OPTIONS" &&
       (url.pathname.startsWith("/admin/") || url.pathname.startsWith("/v2/"))
     ) {
-      request.respond({ status: 204, headers: CORS_HEADERS, body: "" });
+      request.respond({ status: 204, headers: corsHeaders(request), body: "" });
       return;
     }
     // Stub API calls only. A document request to /admin/<route> shares
@@ -318,7 +320,7 @@ for (const route of ROUTES) {
       request.respond({
         status: fixture.status,
         contentType: "application/json",
-        headers: CORS_HEADERS,
+        headers: corsHeaders(request),
         body: JSON.stringify(fixture.body),
       });
       return;
@@ -327,11 +329,15 @@ for (const route of ROUTES) {
   });
 
   await page.goto(`${BASE}${route.path}`, { waitUntil: "networkidle0", timeout: 30000 });
-  await page.waitForFunction(
-    (needle) => document.body.innerText.includes(needle),
-    { timeout: 20000 },
-    route.wait,
-  );
+  try {
+    await page.waitForFunction(
+      (needle) => document.body.innerText.includes(needle),
+      { timeout: 20000 },
+      route.wait,
+    );
+  } catch (err) {
+    throw new Error(`[${theme}/${route.path}] wait text "${route.wait}" not found: ${err.message}`);
+  }
   // Let react-query settle and fonts paint before measuring.
   await new Promise((r) => setTimeout(r, 800));
 
