@@ -434,6 +434,34 @@ FALLBACK_PROVIDER_PREFIX = "Fallback("
 # shipping a numeric `answer_confidence` computed from text no model wrote.
 EVIDENCE_POLICY_PROVIDER_PREFIX = "evidence-policy:"
 
+_EXTRACTIVE_HEADER = "Dưới đây là thông tin liên quan từ tài liệu tuyển sinh:"
+_EXTRACTIVE_NO_INFO = (
+    "Hiện tôi chưa tìm thấy thông tin liên quan trong tài liệu tuyển sinh hiện có. "
+    "Bạn vui lòng liên hệ phòng tuyển sinh để được hỗ trợ."
+)
+
+
+def _build_extractive_answer(chunks: List[Dict[str, Any]]) -> str:
+    """Answer built only from retrieved chunks, used when LLM generation fails.
+
+    Takes up to 3 chunks, each cut to 600 chars, each tagged with its source.
+    Makes no LLM call.
+    """
+    parts: List[str] = []
+    for c in chunks or []:
+        text = str(c.get("text") or c.get("summary") or "").strip()
+        if not text:
+            continue
+        meta = c.get("metadata") or {}
+        source = str(meta.get("source") or c.get("source") or "").strip() or "tài liệu tuyển sinh"
+        parts.append(f"- {text[:600].rstrip()} (Nguồn: {source})")
+        if len(parts) >= 3:
+            break
+    if not parts:
+        return _EXTRACTIVE_NO_INFO
+    return _EXTRACTIVE_HEADER + "\n\n" + "\n".join(parts)
+
+
 def is_generation_failure(provider: Optional[str]) -> bool:
     """True when `provider` tags a terminal fallback (no model output)."""
     return str(provider or "").lstrip().startswith(FALLBACK_PROVIDER_PREFIX)
@@ -888,6 +916,7 @@ class LLMGenerator:
         # leaves it False. Returned to callers so /v2 can publish
         # GENERATION_FAILED instead of SUCCESS.
         generation_failed = False
+        extractive = False
 
         try:
             if not getattr(self.unified_client, "_providers", []):
@@ -922,16 +951,22 @@ class LLMGenerator:
                     )
 
         except Exception as e:
-            logger.error(f"LLM generation failed: {e}")
-            answer = (
-                "Hệ thống đã tìm thấy tài liệu liên quan nhưng dịch vụ tạo câu trả lời "
-                "đang tạm thời không khả dụng. Vui lòng thử lại sau."
-            )
-            provider = "Fallback(Error)"
+            try:
+                from services.llm_client import LLMUnavailable
+            except ImportError:  # not present in every build: generic failure
+                LLMUnavailable = ()
+            if isinstance(e, LLMUnavailable):
+                logger.warning(f"LLM unavailable, serving extractive fallback: {e}")
+            else:
+                logger.error(f"LLM generation failed: {e}")
+            answer = _build_extractive_answer(chunks)
+            provider = "Fallback(Extractive)"
             generation_failed = True
+            extractive = True
 
-        # Enforce Vietnamese output
-        answer = await self._enforce_vietnamese(answer, query, context, max_tokens)
+        # Enforce Vietnamese output (skipped on the extractive path: no LLM call)
+        if not extractive:
+            answer = await self._enforce_vietnamese(answer, query, context, max_tokens)
 
         # ------------------------------------------------------------------
         # S14.4 — Season-aware fallback (ADR-4 + PINNED Canonical strings).

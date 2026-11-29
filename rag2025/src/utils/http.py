@@ -1,6 +1,7 @@
 """Client address resolution behind the reverse proxy (Caddy fronts the app)."""
 from __future__ import annotations
 
+import os
 from typing import Any
 
 
@@ -14,6 +15,12 @@ def client_ip(request: Any, trusted_proxy_count: int) -> str:
     header has fewer entries than trusted hops, the socket peer is used.
     """
     peer = request.client.host if request.client and request.client.host else "unknown"
+    header_name = os.environ.get("CLIENT_IP_HEADER", "").strip()
+    if header_name:
+        single = request.headers.get(header_name.lower())
+        if single and single.strip():
+            return single.strip()
+        return peer
     if trusted_proxy_count <= 0:
         return peer
     forwarded = request.headers.get("x-forwarded-for")

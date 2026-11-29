@@ -27,6 +27,16 @@
 # SPA routes are the exhaustive list from uni-guide-ai/src/App.tsx.
 {
 	email {$CADDY_ADMIN_EMAIL:admin@example.com}
+
+	# ── OPTIONAL: Cloudflare Tunnel (OFF by default) ─────────────────────────────
+	# Enable ONLY when the origin is reached exclusively through cloudflared and no
+	# origin port (80/443/8000) is publicly reachable. If any client can reach this
+	# origin directly, it can forge Cf-Connecting-Ip and the rate limiter is bypassed.
+	# Also set CLIENT_IP_HEADER=Cf-Connecting-Ip on the app container (utils/http.py).
+	# servers {
+	#     trusted_proxies static private_ranges
+	#     client_ip_headers Cf-Connecting-Ip
+	# }
 }
 
 {$DOMAIN:localhost} {
@@ -39,8 +49,14 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "strict-origin-when-cross-origin"
+		# OPTIONAL Turnstile (OFF by default). If enabled, replace the CSP line below with:
+		# Content-Security-Policy "default-src 'self'; script-src 'self' https://challenges.cloudflare.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self' https://challenges.cloudflare.com; worker-src 'self' blob:; frame-src 'self' blob: https://challenges.cloudflare.com; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: https:; connect-src 'self'; worker-src 'self' blob:; frame-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'self'"
 	}
+
+	# Hashed Vite bundles are immutable; everything else (index.html, SPA routes) revalidates.
+	@assets path /assets/*
+	@not_assets not path /assets/*
 
 	@spa_nav {
 		method GET HEAD
@@ -51,15 +67,47 @@
 		root * /srv/husc
 		try_files {path} /index.html
 		file_server
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @not_assets Cache-Control "no-cache"
 	}
 
-	# ── API paths → BE container ─────────────────────────────────────────────
+	# ── API paths → BE container
 	# FastAPI routes served at root (no /api/ prefix). Full list: api/openapi.json.
-	#   /api/*  /v2/*  /v3/*  /query  /health  /warmup  /admin/*
-	@backend_api {
-		path /api/* /v2/* /v3/* /query /health /warmup /admin/*
+	# Body caps: 25MB only for the document upload; 64KB for every other API route.
+	# Handle blocks are mutually exclusive and evaluated in source order.
+
+	@admin_upload {
+		method POST
+		path /admin/source-documents/upload
 	}
-	handle @backend_api {
+	handle @admin_upload {
+		request_body {
+			max_size 25MB
+		}
+		reverse_proxy app:8000
+	}
+
+	# SSE stream: text/event-stream is excluded from encode (see below) and flushed per event.
+	@sse path /v2/query/stream
+	handle @sse {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy app:8000 {
+			flush_interval -1
+		}
+	}
+
+	@backend_json path /api/* /v2/* /v3/* /query
+	handle @backend_json {
+		request_body {
+			max_size 64KB
+		}
+		reverse_proxy app:8000
+	}
+
+	@backend_other path /health /warmup /admin/*
+	handle @backend_other {
 		reverse_proxy app:8000
 	}
 
@@ -68,9 +116,17 @@
 		root * /srv/husc
 		try_files {path} /index.html
 		file_server
+		header @assets Cache-Control "public, max-age=31536000, immutable"
+		header @not_assets Cache-Control "no-cache"
 	}
 
-	encode gzip zstd
+	encode {
+		zstd
+		gzip
+		match {
+			not header Content-Type text/event-stream*
+		}
+	}
 
 	log {
 		output stdout

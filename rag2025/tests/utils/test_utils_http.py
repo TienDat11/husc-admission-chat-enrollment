@@ -37,3 +37,34 @@ def test_whitespace_is_trimmed():
 
 def test_no_peer_and_no_header_is_unknown():
     assert client_ip(_Req(None, peer=None), 1) == "unknown"
+
+
+# --- CLIENT_IP_HEADER: optional single-value header set by a trusted edge (e.g. Cloudflare Tunnel) ---
+
+class _HeaderReq:
+    def __init__(self, headers, peer="10.0.0.9"):
+        self.headers = {k.lower(): v for k, v in headers.items()}
+        self.client = type("C", (), {"host": peer})()
+
+
+def test_client_ip_header_unset_keeps_forwarded_for_chain(monkeypatch):
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    assert client_ip(_HeaderReq({"x-forwarded-for": "9.9.9.9, 1.1.1.1, 2.2.2.2"}), 1) == "2.2.2.2"
+
+
+def test_client_ip_header_unset_ignores_forged_cf_header(monkeypatch):
+    monkeypatch.delenv("CLIENT_IP_HEADER", raising=False)
+    req = _HeaderReq({"cf-connecting-ip": "6.6.6.6", "x-forwarded-for": "2.2.2.2"})
+    assert client_ip(req, 1) == "2.2.2.2"
+
+
+def test_client_ip_header_set_uses_header_value(monkeypatch):
+    monkeypatch.setenv("CLIENT_IP_HEADER", "Cf-Connecting-Ip")
+    req = _HeaderReq({"cf-connecting-ip": "7.7.7.7", "x-forwarded-for": "9.9.9.9, 2.2.2.2"})
+    assert client_ip(req, 1) == "7.7.7.7"
+
+
+def test_client_ip_header_set_but_absent_uses_peer_not_forwarded_for(monkeypatch):
+    monkeypatch.setenv("CLIENT_IP_HEADER", "Cf-Connecting-Ip")
+    req = _HeaderReq({"x-forwarded-for": "2.2.2.2"})
+    assert client_ip(req, 1) == "10.0.0.9"
